@@ -2063,7 +2063,7 @@ function renderUtil() {
     card("green",  "整體使用率", pc(upct(t.used, t.cap)), `${t.used} / ${t.cap} 時段`) +
     card("blue",   "1F 使用率",  pc(upct(tot["1F"].used, tot["1F"].cap)), `${tot["1F"].used} / ${tot["1F"].cap} 時段`) +
     card("purple", "2F 使用率",  pc(upct(tot["2F"].used, tot["2F"].cap)), `${tot["2F"].used} / ${tot["2F"].cap} 時段`) +
-    card("coral",  "未使用時段", `${t.cap - t.used}<span class="kpi-unit">個</span>`, `閒置率 ${upct(t.cap - t.used, t.cap)}%`);
+    card("coral",  "未使用時段", `${t.cap - t.used}<span class="kpi-unit">個</span>`, `民眾服務率 ${upct(t.cap - t.used, t.cap)}%`);
 
   // 各樓層 使用 vs 未使用（100% 堆疊橫條）
   destroyChart("utilFloor");
@@ -2749,13 +2749,13 @@ autoCheckMonthlyRefresh();
         card("green",  "整體使用率", pc(upct(t.used, t.cap)), `${t.used} / ${t.cap} 時段`) +
         card("blue",   "1F 使用率",  pc(upct(tot["1F"].used, tot["1F"].cap)), `${tot["1F"].used} / ${tot["1F"].cap} 時段`) +
         card("purple", "2F 使用率",  pc(upct(tot["2F"].used, tot["2F"].cap)), `${tot["2F"].used} / ${tot["2F"].cap} 時段`) +
-        card("coral",  "未使用時段", `${t.cap - t.used}<span class="kpi-unit">個</span>`, `閒置率 ${upct(t.cap - t.used, t.cap)}%`);
+        card("coral",  "未使用時段", `${t.cap - t.used}<span class="kpi-unit">個</span>`, `民眾服務率 ${upct(t.cap - t.used, t.cap)}%`);
     } else {
       const f = currentFloor, t = tot[f];
       document.getElementById("util-kpi").innerHTML =
         card(f === "1F" ? "blue" : "purple", `${f} 使用率`, pc(upct(t.used, t.cap)), `${t.used} / ${t.cap} 時段`) +
         card("green", `${f} 已使用`, `${t.used}<span class="kpi-unit">個</span>`, `可租 ${t.cap} 時段`) +
-        card("coral", `${f} 未使用時段`, `${t.cap - t.used}<span class="kpi-unit">個</span>`, `閒置率 ${upct(t.cap - t.used, t.cap)}%`);
+        card("coral", `${f} 未使用時段`, `${t.cap - t.used}<span class="kpi-unit">個</span>`, `民眾服務率 ${upct(t.cap - t.used, t.cap)}%`);
     }
 
     cardOf("#utilFloorChart").querySelector(".legend-row").innerHTML =
