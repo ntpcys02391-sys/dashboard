@@ -2592,6 +2592,344 @@ syncFloatPanel();
 // 核心初始化完成後，立即啟動排程檢查
 autoCheckMonthlyRefresh();
 </script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  #pdf-btn { display:flex; align-items:center; gap:6px; padding:5px 12px; background:rgba(88,166,255,.12); border:1px solid rgba(88,166,255,.35); border-radius:9px; color:var(--accent); font-family:inherit; font-size:12px; font-weight:500; cursor:pointer; white-space:nowrap; }
+  #pdf-btn:hover { background:rgba(88,166,255,.2); }
+  #pdf-btn:disabled { opacity:.5; cursor:wait; }
+  #pdf-modal { position:fixed; inset:0; z-index:100000; background:rgba(0,0,0,.5); display:none; align-items:center; justify-content:center; padding:16px; }
+  #pdf-modal.open { display:flex; }
+  .pdf-box { background:var(--bg2); border:1px solid var(--border2); border-radius:16px; width:100%; max-width:540px; max-height:90vh; overflow:auto; padding:20px 22px; color:var(--text); box-shadow:0 20px 60px rgba(0,0,0,.45); }
+  .pdf-box h3 { font-size:16px; margin-bottom:4px; }
+  .pdf-note { font-size:12px; color:var(--text2); margin-bottom:14px; line-height:1.6; }
+  .pdf-tools { display:flex; gap:8px; margin-bottom:10px; }
+  .pdf-list { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:16px; }
+  .pdf-item { display:flex; align-items:center; gap:8px; padding:8px 10px; border:1px solid var(--border2); border-radius:8px; font-size:13px; cursor:pointer; }
+  .pdf-item.on { border-color:var(--accent); background:rgba(88,166,255,.08); }
+  .pdf-item input { accent-color:var(--accent); width:15px; height:15px; }
+  .pdf-row { display:flex; align-items:center; gap:14px; font-size:13px; color:var(--text2); margin-bottom:18px; flex-wrap:wrap; }
+  .pdf-row label { display:flex; align-items:center; gap:5px; cursor:pointer; color:var(--text); }
+  .pdf-actions { display:flex; justify-content:flex-end; gap:8px; }
+  .pdf-actions button { padding:8px 16px; border-radius:8px; font-family:inherit; font-size:13px; cursor:pointer; border:1px solid var(--border2); background:transparent; color:var(--text); }
+  .pdf-actions .go { background:var(--accent); border-color:var(--accent); color:#fff; }
+  @media (max-width:520px) { .pdf-list { grid-template-columns:1fr; } }
+</style>
+<div id="pdf-modal" onclick="if(event.target===this)closePdfModal()">
+  <div class="pdf-box">
+    <h3>匯出 PDF</h3>
+    <div class="pdf-note">勾選要匯出的區塊（可單選或多選）。內容會依照目前選的年度、樓層與時段匯出。</div>
+    <div class="pdf-tools">
+      <button class="filter-chip" onclick="pdfToggleAll(true)">全選</button>
+      <button class="filter-chip" onclick="pdfToggleAll(false)">全部取消</button>
+    </div>
+    <div class="pdf-list" id="pdf-list"></div>
+    <div class="pdf-row">紙張方向：
+      <label><input type="radio" name="pdf-orient" value="portrait" checked>直式 A4</label>
+      <label><input type="radio" name="pdf-orient" value="landscape">橫式 A4</label>
+    </div>
+    <div class="pdf-actions">
+      <button onclick="closePdfModal()">取消</button>
+      <button class="go" id="pdf-go" onclick="runPdfExport()">匯出 PDF</button>
+    </div>
+  </div>
+</div>
 
+<script>
+(function () {
+  const FL = () => currentFloor === "all" ? ["1F","2F"] : [currentFloor];
+  const cardOf = sel => { const el = document.querySelector(sel); return el ? el.closest(".chart-card") : null; };
+  const WD = ["週一","週二","週三","週四","週五","週六","週日"];
+
+  /* ── ① 樓層篩選：KPI ── */
+  const _renderKPI = renderKPI;
+  renderKPI = function () {
+    _renderKPI();
+    if (currentFloor === "all") return;
+    const card = document.querySelector("#kpi-row .kpi-card.purple");
+    if (!card) return;
+    if (isCompareMode()) { card.remove(); return; }
+    const wd = aggregateWeekday(currentYear, currentFloor, currentPeriod);
+    const sum = DAYS.map((_, di) => getEffectiveYears().reduce((s, y) => s + (wd[y]?.[di] || 0), 0));
+    const mx = Math.max(...sum);
+    card.innerHTML = `<div class="kpi-label">最熱星期（${currentFloor}）</div>
+      <div class="kpi-val" style="font-size:28px">${mx ? WD[sum.indexOf(mx)] : "—"}</div>
+      <div class="kpi-trend">${mx} 場次</div>`;
+  };
+
+  /* ── 樓層月度圖 ── */
+  const _renderFloorChart = renderFloorChart;
+  renderFloorChart = function () {
+    _renderFloorChart();
+    const card = cardOf("#floorCompChart"), ch = charts.floorComp;
+    const t = card.querySelector(".chart-title"), s = card.querySelector(".chart-subtitle"), lg = card.querySelector(".legend-row");
+    if (currentFloor === "all") {
+      t.textContent = "1F vs 2F 月度比較"; s.textContent = "兩樓層每月使用次數對比"; lg.style.display = ""; return;
+    }
+    ch.data.datasets = ch.data.datasets.filter(d => d.label === currentFloor);
+    ch.update("none");
+    t.textContent = `${currentFloor} 月度使用場次`; s.textContent = `${currentFloor} 每月使用次數`; lg.style.display = "none";
+  };
+
+  /* ── 月份詳細數據 ── */
+  const _renderDetailTable = renderDetailTable;
+  renderDetailTable = function () {
+    const sub = cardOf("#detail-table").querySelector(".chart-subtitle");
+    if (currentFloor === "all" || isCompareMode()) {
+      _renderDetailTable();
+      sub.textContent = currentFloor === "all" ? "各月總計及樓層明細" : `各月 ${currentFloor} 使用場次`;
+      return;
+    }
+    const m = aggregateMonthly(currentYear, currentFloor, currentPeriod), yrs = getEffectiveYears();
+    const tag = currentFloor === "1F" ? "tag-1f" : "tag-2f";
+    let tot = 0;
+    const rows = ML.map((mn, mi) => {
+      const v = yrs.reduce((s, y) => s + (m[y]?.[mi] || 0), 0); tot += v;
+      return `<tr><td>${mn}</td><td class="mono"><span class="tag ${tag}">${v}</span></td></tr>`;
+    }).join("");
+    document.getElementById("detail-table").innerHTML =
+      `<table class="data-table"><thead><tr><th>月份</th><th>${currentFloor}</th></tr></thead><tbody>${rows}
+       <tr><td style="font-weight:600">合計</td><td class="mono" style="font-weight:600">${tot}</td></tr></tbody></table>`;
+    sub.textContent = `各月 ${currentFloor} 使用場次`;
+  };
+
+  /* ── 星期×時段 提示框 ── */
+  showYmTip = function (ev, pi, di) {
+    const t = document.getElementById("ym-tip"), g = window._ymF;
+    if (!g) return;
+    const col = { "1F": "#58a6ff", "2F": "#bc8cff" };
+    let sum = 0;
+    let rows = FL().map(f => { const v = g[f][pi][di]; sum += v; return `<div class="r"><span style="color:${col[f]}">● ${f}</span><b>${v} 場</b></div>`; }).join("");
+    if (FL().length > 1) rows += `<div class="r s"><span>合計</span><b>${sum} 場</b></div>`;
+    t.innerHTML = `<div class="t">${WD[di]} · ${PERIODS[pi]} 段 <span style="color:var(--text2);font-weight:400">${PERIOD_TIMES[pi]}</span></div>${rows}`;
+    t.style.display = "block";
+    const w = t.offsetWidth, h = t.offsetHeight;
+    let x = ev.clientX + 14, y = ev.clientY + 14;
+    if (x + w > innerWidth - 8) x = ev.clientX - w - 14;
+    if (y + h > innerHeight - 8) y = ev.clientY - h - 14;
+    t.style.left = x + "px"; t.style.top = y + "px";
+  };
+
+  /* ── 利用率：只依選定樓層判斷月份是否計入 ── */
+  calcUtil = function () {
+    const periods = currentPeriod === "all" ? [0,1,2] : [PERIODS.indexOf(currentPeriod)];
+    const now = new Date(), nowKey = now.getFullYear() * 12 + now.getMonth();
+    const out = {};
+    getEffectiveYears().forEach(y => {
+      const wy = Number(y) + 1911;
+      out[y] = { "1F": ML.map(() => ({ cap: 0, used: 0 })), "2F": ML.map(() => ({ cap: 0, used: 0 })) };
+      ML.forEach((_, mi) => {
+        if (wy * 12 + mi > nowKey) return;
+        let any = 0;
+        FL().forEach(f => DAYS.forEach(d => (RAW[y]?.[f]?.[d]?.[mi] || []).forEach(v => any += v)));
+        if (!any) return;
+        FL().forEach(f => DAYS.forEach((d, di) => {
+          const abc = RAW[y]?.[f]?.[d]?.[mi] || [0,0,0];
+          const n = di === 0 ? 0 : weekdayCount(wy, mi, di);
+          periods.forEach(p => { const c = out[y][f][mi]; c.used += abc[p]; c.cap += Math.max(n, abc[p]); });
+        }));
+      });
+    });
+    return out;
+  };
+
+  renderUtil = function () {
+    const data = calcUtil(), yrs = getEffectiveYears();
+    const keys = currentFloor === "all" ? ["1F","2F","合計"] : [currentFloor];
+    const tot = {}; keys.forEach(k => tot[k] = sumUtil(data, yrs, k, null));
+    const yl = yrs.length > 1 ? yrs.join("＋") + "年累計" : yrs[0] + "年";
+    document.getElementById("util-sub").textContent =
+      `${yl} ｜ ${currentFloor === "all" ? "1F+2F" : currentFloor} ｜ ${currentPeriod === "all" ? "全時段" : currentPeriod + " 段"}`;
+
+    const card = (cls, label, v, sub) => `<div class="kpi-card ${cls}"><div class="kpi-label">${label}</div><div class="kpi-val">${v}</div><div class="kpi-trend">${sub}</div></div>`;
+    const pc = v => `${v}<span class="kpi-unit">%</span>`;
+    if (currentFloor === "all") {
+      const t = tot["合計"];
+      document.getElementById("util-kpi").innerHTML =
+        card("green",  "整體使用率", pc(upct(t.used, t.cap)), `${t.used} / ${t.cap} 時段`) +
+        card("blue",   "1F 使用率",  pc(upct(tot["1F"].used, tot["1F"].cap)), `${tot["1F"].used} / ${tot["1F"].cap} 時段`) +
+        card("purple", "2F 使用率",  pc(upct(tot["2F"].used, tot["2F"].cap)), `${tot["2F"].used} / ${tot["2F"].cap} 時段`) +
+        card("coral",  "未使用時段", `${t.cap - t.used}<span class="kpi-unit">個</span>`, `閒置率 ${upct(t.cap - t.used, t.cap)}%`);
+    } else {
+      const f = currentFloor, t = tot[f];
+      document.getElementById("util-kpi").innerHTML =
+        card(f === "1F" ? "blue" : "purple", `${f} 使用率`, pc(upct(t.used, t.cap)), `${t.used} / ${t.cap} 時段`) +
+        card("green", `${f} 已使用`, `${t.used}<span class="kpi-unit">個</span>`, `可租 ${t.cap} 時段`) +
+        card("coral", `${f} 未使用時段`, `${t.cap - t.used}<span class="kpi-unit">個</span>`, `閒置率 ${upct(t.cap - t.used, t.cap)}%`);
+    }
+
+    cardOf("#utilFloorChart").querySelector(".legend-row").innerHTML =
+      [...keys.map(k => [UTIL_COLORS[k], k]), ["var(--tint3)", "未使用"]]
+        .map(([c, l]) => `<div class="legend-item"><div class="legend-dot" style="background:${c}"></div>${l}</div>`).join("");
+
+    destroyChart("utilFloor");
+    const U = keys.map(k => upct(tot[k].used, tot[k].cap));
+    const N = keys.map((k, i) => tot[k].cap ? Math.round((100 - U[i]) * 10) / 10 : 0);
+    charts["utilFloor"] = new Chart(document.getElementById("utilFloorChart"), {
+      type: "bar",
+      data: { labels: keys, datasets: [
+        { label: "已使用", data: U, backgroundColor: keys.map(k => UTIL_COLORS[k]), borderRadius: 4, maxBarThickness: 46 },
+        { label: "未使用", data: N, backgroundColor: TC.tint, borderRadius: 4, maxBarThickness: 46 }
+      ]},
+      options: {
+        indexAxis: "y", responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false },
+          tooltip: { backgroundColor: TC.tipBg, titleColor: TC.text, bodyColor: TC.t2, borderColor: TC.tipBd, borderWidth: 1,
+            callbacks: { label: c => { const k = keys[c.dataIndex], v = c.datasetIndex ? tot[k].cap - tot[k].used : tot[k].used; return `  ${c.dataset.label}：${v} 時段（${c.parsed.x}%）`; } } } },
+        scales: {
+          x: { stacked: true, max: 100, grid: { color: TC.grid }, ticks: { color: TC.t2, callback: v => v + "%" } },
+          y: { stacked: true, grid: { display: false }, ticks: { color: TC.t2, font: { size: 13 } } }
+        }
+      },
+      plugins: [{ id: "utilLbl", afterDatasetsDraw(ch) {
+        const c = ch.ctx; c.save();
+        c.font = '700 12px "DM Mono", monospace'; c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = "#fff";
+        ch.getDatasetMeta(0).data.forEach((b, i) => { if (U[i] >= 10) c.fillText(U[i] + "%", (b.x + b.base) / 2, b.y); });
+        c.restore();
+      }}]
+    });
+
+    destroyChart("utilMonth");
+    charts["utilMonth"] = new Chart(document.getElementById("utilMonthChart"), {
+      type: "line",
+      data: { labels: ML, datasets: keys.map(k => ({
+        label: k,
+        data: ML.map((_, mi) => { const s = sumUtil(data, yrs, k, mi); return s.cap ? upct(s.used, s.cap) : null; }),
+        borderColor: UTIL_COLORS[k], backgroundColor: UTIL_COLORS[k], tension: 0.4,
+        borderWidth: k === "合計" ? 3 : 2, pointRadius: 4, pointBorderColor: TC.card, pointBorderWidth: 2
+      }))},
+      options: {
+        responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { labels: { color: TC.t2, boxWidth: 12, font: { size: 11 } } },
+          tooltip: { backgroundColor: TC.tipBg, titleColor: TC.text, bodyColor: TC.t2, borderColor: TC.tipBd, borderWidth: 1,
+            callbacks: { label: c => `  ${c.dataset.label}：${c.parsed.y}%` } }
+        },
+        scales: {
+          x: { grid: { color: TC.grid }, ticks: { color: TC.t2 } },
+          y: { min: 0, max: 100, grid: { color: TC.grid }, ticks: { color: TC.t2, callback: v => v + "%" } }
+        }
+      }
+    });
+
+    const groups = yrs.length > 1 ? [...yrs.map(y => [y + "年", [y]]), ["累計", yrs]] : [[null, yrs]];
+    let rows = "";
+    groups.forEach(([gl, ys]) => keys.forEach(k => {
+      const s = sumUtil(data, ys, k, null), r = upct(s.used, s.cap), col = UTIL_COLORS[k];
+      rows += `<tr${k === "合計" ? ' style="font-weight:600"' : ''}>
+        <td>${gl ? gl + " " : ""}<span class="tag" style="background:${col}22;color:${col}">${k}</span></td>
+        <td class="mono">${s.cap}</td><td class="mono">${s.used}</td><td class="mono">${s.cap - s.used}</td>
+        <td style="min-width:150px"><div style="display:flex;align-items:center;gap:8px">
+          <div style="flex:1;height:8px;border-radius:4px;background:var(--tint2);overflow:hidden"><div style="width:${r}%;height:100%;background:${col}"></div></div>
+          <span class="mono" style="width:48px;text-align:right">${r}%</span></div></td></tr>`;
+    }));
+    document.getElementById("util-table").innerHTML =
+      `<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>範圍</th><th>可租時段</th><th>已使用</th><th>未使用</th><th>使用率</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  };
+
+  /* ══════════ ② 匯出 PDF ══════════ */
+  const SECTIONS = [
+    ["kpi",       "主要指標",            () => document.getElementById("kpi-row")],
+    ["monthly",   "每月使用場次趨勢",     () => cardOf("#monthlyChart")],
+    ["matrix",    "星期 × 時段 總覽",     () => cardOf("#ym-container")],
+    ["weekday",   "星期使用分布",         () => cardOf("#weekdayChart")],
+    ["period",    "時段使用比例",         () => cardOf("#period-legend-single")],
+    ["utilkpi",   "利用率指標",           () => document.getElementById("util-kpi")],
+    ["utilfloor", "使用 vs 未使用時段",   () => cardOf("#utilFloorChart")],
+    ["utilmonth", "各月使用率",           () => cardOf("#utilMonthChart")],
+    ["utiltable", "利用率明細",           () => cardOf("#util-table")],
+    ["heatmap",   "各月 × 星期 熱力圖",   () => cardOf("#heatmap-container")],
+    ["floor",     "樓層月度圖表",         () => cardOf("#floorCompChart")],
+    ["detail",    "月份詳細數據",         () => cardOf("#detail-table")],
+  ];
+  const sel = new Set(SECTIONS.map(s => s[0]));
+
+  function drawList() {
+    document.getElementById("pdf-list").innerHTML = SECTIONS.map(([k, l]) =>
+      `<label class="pdf-item ${sel.has(k) ? "on" : ""}"><input type="checkbox" ${sel.has(k) ? "checked" : ""} onchange="pdfPick('${k}',this.checked)">${l}</label>`).join("");
+    document.getElementById("pdf-go").textContent = sel.size ? `匯出 PDF（${sel.size} 項）` : "匯出 PDF";
+  }
+  window.pdfPick = (k, on) => { on ? sel.add(k) : sel.delete(k); drawList(); };
+  window.pdfToggleAll = on => { sel.clear(); if (on) SECTIONS.forEach(s => sel.add(s[0])); drawList(); };
+  window.openPdfModal = () => {
+    if (currentYear === "db") { showToast("請先切換到年度或全年比較頁面再匯出", "red"); return; }
+    drawList(); document.getElementById("pdf-modal").classList.add("open");
+  };
+  window.closePdfModal = () => document.getElementById("pdf-modal").classList.remove("open");
+
+  window.runPdfExport = async function () {
+    if (!sel.size) { showToast("請至少勾選一個區塊", "red"); return; }
+    if (!window.html2canvas || !window.jspdf) { showToast("PDF 元件未載入，請確認網路連線後重新整理頁面", "red"); return; }
+    const orient = document.querySelector('input[name="pdf-orient"]:checked').value;
+    closePdfModal(); hideYmTip();
+    const btn = document.getElementById("pdf-btn"), lbl = document.getElementById("pdf-btn-label");
+    btn.disabled = true; lbl.textContent = "匯出中…";
+
+    const det = cardOf("#heatmap-container")?.querySelector("details");
+    const wasOpen = det ? det.open : false;
+    if (det && sel.has("heatmap")) det.open = true;
+
+    const yrsTxt = currentYear === "all" ? getEffectiveYears().join("＋") + " 年度" : currentYear + " 年度";
+    const floorTxt = currentFloor === "all" ? "全部樓層" : currentFloor;
+    const head = document.createElement("div");
+    head.style.cssText = "padding:4px 2px 14px;color:var(--text)";
+    head.innerHTML = `<div style="font-size:20px;font-weight:700">青職基地 場租使用分析</div>
+      <div style="font-size:13px;color:var(--text2);margin-top:4px">${yrsTxt} ｜ ${floorTxt} ｜ ${currentPeriod === "all" ? "全部時段" : currentPeriod + " 段"} ｜ 匯出時間 ${fmtTime(new Date())}</div>`;
+    document.querySelector("#dashboard-page .main").prepend(head);
+
+    try {
+      const els = [head, ...SECTIONS.filter(s => sel.has(s[0])).map(s => s[2]()).filter(Boolean)];
+      const bg = getComputedStyle(document.body).backgroundColor;
+      const rgb = (bg.match(/\d+/g) || [255,255,255]).slice(0, 3).map(Number);
+      const pdf = new window.jspdf.jsPDF({ orientation: orient, unit: "mm", format: "a4" });
+      const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight();
+      const M = 10, G = 5, CW = W - 2 * M, CH = H - 2 * M;
+      const paint = () => { pdf.setFillColor(...rgb); pdf.rect(0, 0, W, H, "F"); };
+      const newPage = () => { pdf.addPage(); paint(); };
+      paint();
+      let y = M;
+      for (const el of els) {
+        const cv = await html2canvas(el, { scale: 2, backgroundColor: bg, useCORS: true, logging: false });
+        const pxPerMm = cv.width / CW, hMm = cv.height / pxPerMm;
+        if (hMm <= CH) {
+          if (y + hMm > H - M) { newPage(); y = M; }
+          pdf.addImage(cv.toDataURL("image/jpeg", 0.92), "JPEG", M, y, CW, hMm);
+          y += hMm + G;
+        } else {                                   // 太高的區塊（如熱力圖）分頁切割
+          if (y > M) newPage();
+          let off = 0;
+          while (off < cv.height) {
+            const part = Math.min(cv.height - off, Math.floor(CH * pxPerMm));
+            const c = document.createElement("canvas"); c.width = cv.width; c.height = part;
+            c.getContext("2d").drawImage(cv, 0, off, cv.width, part, 0, 0, cv.width, part);
+            pdf.addImage(c.toDataURL("image/jpeg", 0.92), "JPEG", M, M, CW, part / pxPerMm);
+            off += part;
+            if (off < cv.height) newPage(); else y = M + part / pxPerMm + G;
+          }
+        }
+      }
+      const d = new Date(), p = n => String(n).padStart(2, "0");
+      pdf.save(`青職基地場租分析_${yrsTxt.replace(/\s/g, "")}_${floorTxt}_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.pdf`);
+      showToast(`已匯出 PDF（${els.length - 1} 個區塊）`, "green");
+    } catch (e) {
+      showToast("匯出失敗：" + (e.message || e), "red");
+    } finally {
+      head.remove();
+      if (det) det.open = wasOpen;
+      btn.disabled = false; lbl.textContent = "匯出 PDF";
+    }
+  };
+
+  /* 在「更新資料」旁加上匯出按鈕 */
+  const b = document.createElement("button");
+  b.id = "pdf-btn";
+  b.onclick = openPdfModal;
+  b.innerHTML = `<svg class="ic" viewBox="0 0 24 24" style="margin:0"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 18v-6M9 15l3 3 3-3"/></svg><span id="pdf-btn-label">匯出 PDF</span>`;
+  document.getElementById("refresh-btn").before(b);
+
+  renderAll();   // 套用新規則重新繪製
+})();
+</script>
+  
 </body>
 </html>
