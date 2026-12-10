@@ -2593,6 +2593,10 @@ syncFloatPanel();
 // 核心初始化完成後，立即啟動排程檢查
 autoCheckMonthlyRefresh();
 </script>
+<!-- ═══════════════════════════════════════════════════════════
+     擴充模組（步驟 1）：① 樓層篩選完全套用  ② 勾選區塊匯出 PDF  ③ 民眾服務率用詞
+     使用方式：整段貼在原檔案最後的 </body> 正上方（原本 <script> 的後面）
+═══════════════════════════════════════════════════════════ -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <style>
@@ -2616,6 +2620,10 @@ autoCheckMonthlyRefresh();
   .pdf-actions { display:flex; justify-content:flex-end; gap:8px; }
   .pdf-actions button { padding:8px 16px; border-radius:8px; font-family:inherit; font-size:13px; cursor:pointer; border:1px solid var(--border2); background:transparent; color:var(--text); }
   .pdf-actions .go { background:var(--accent); border-color:var(--accent); color:#fff; }
+  #pdf-peek { position:fixed; z-index:100001; display:none; padding:8px; background:var(--bg); border:1px solid var(--border2); border-radius:10px; box-shadow:0 12px 32px rgba(0,0,0,.45); pointer-events:none; }
+  #pdf-peek .cap { font-size:12px; color:var(--text2); margin-bottom:6px; }
+  #pdf-peek .stage { position:relative; overflow:hidden; border-radius:6px; }
+  #pdf-peek .inner { position:absolute; top:0; left:0; transform-origin:0 0; }
   @media (max-width:520px) { .pdf-list { grid-template-columns:1fr; } }
 </style>
 <div id="pdf-pop">
@@ -2884,17 +2892,54 @@ autoCheckMonthlyRefresh();
 
   function drawList() {
     document.getElementById("pdf-list").innerHTML = SECTIONS.map(([k, l]) =>
-      `<label class="pdf-item ${sel.has(k) ? "on" : ""}"><input type="checkbox" ${sel.has(k) ? "checked" : ""} onchange="pdfPick('${k}',this.checked)">${l}</label>`).join("");
+      `<label class="pdf-item ${sel.has(k) ? "on" : ""}" onmouseenter="pdfPeek('${k}',this)" onmouseleave="pdfPeekHide()"><input type="checkbox" ${sel.has(k) ? "checked" : ""} onchange="pdfPick('${k}',this.checked)">${l}</label>`).join("");
     document.getElementById("pdf-go").textContent = sel.size ? `匯出 PDF（${sel.size} 項）` : "匯出 PDF";
   }
   window.pdfPick = (k, on) => { on ? sel.add(k) : sel.delete(k); drawList(); };
   window.pdfToggleAll = on => { sel.clear(); if (on) SECTIONS.forEach(s => sel.add(s[0])); drawList(); };
   const wrapEl = () => document.querySelector(".pdf-wrap");
+
+  /* 游標停在清單項目上時，顯示該區塊的縮小預覽 */
+  const peek = document.createElement("div");
+  peek.id = "pdf-peek";
+  document.body.appendChild(peek);
+  window.pdfPeek = (k, item) => {
+    const s = SECTIONS.find(x => x[0] === k), el = s && s[2]();
+    if (!el) return;
+    const W = 340, ow = el.offsetWidth || 1000, scale = W / ow;
+    const clone = el.cloneNode(true);
+    clone.removeAttribute("id");
+    clone.querySelectorAll("[id]").forEach(n => n.removeAttribute("id"));
+    const src = el.querySelectorAll("canvas"), dst = clone.querySelectorAll("canvas");
+    src.forEach((c, i) => {                       // 圖表是 canvas，複製時要轉成圖片才看得到
+      try {
+        const img = new Image(); img.src = c.toDataURL();
+        img.style.cssText = `width:${c.clientWidth}px;height:${c.clientHeight}px;display:block`;
+        dst[i].replaceWith(img);
+      } catch (e) {}
+    });
+    clone.querySelectorAll("details").forEach(d => d.open = true);
+    clone.style.width = ow + "px"; clone.style.margin = "0";
+    peek.innerHTML = `<div class="cap">${s[1]}・預覽</div><div class="stage"><div class="inner"></div></div>`;
+    const inner = peek.querySelector(".inner");
+    inner.style.transform = `scale(${scale})`;
+    inner.appendChild(clone);
+    peek.style.width = (W + 16) + "px";
+    peek.style.display = "block";
+    const h = Math.min(clone.offsetHeight * scale, 320);
+    peek.querySelector(".stage").style.height = h + "px";
+    const box = document.querySelector("#pdf-pop .pdf-box").getBoundingClientRect(), r = item.getBoundingClientRect();
+    let x = box.left - (W + 16) - 10;
+    if (x < 8) x = Math.max(8, Math.min(innerWidth - W - 24, box.right + 10));
+    const y = Math.max(8, Math.min(r.top - 10, innerHeight - h - 50));
+    peek.style.left = x + "px"; peek.style.top = y + "px";
+  };
+  window.pdfPeekHide = () => { peek.style.display = "none"; peek.innerHTML = ""; };
   window.openPdfModal = () => {
     if (currentYear === "db") { showToast("請先切換到年度或全年比較頁面再匯出", "red"); return; }
     drawList(); wrapEl().classList.toggle("open");
   };
-  window.closePdfModal = () => wrapEl()?.classList.remove("open");
+  window.closePdfModal = () => { wrapEl()?.classList.remove("open"); pdfPeekHide(); };
 
   window.runPdfExport = async function () {
     if (!sel.size) { showToast("請至少勾選一個區塊", "red"); return; }
@@ -2969,6 +3014,7 @@ autoCheckMonthlyRefresh();
   wrap.className = "pdf-wrap";
   wrap.append(b, document.getElementById("pdf-pop"));
   wrap.addEventListener("mouseenter", () => { wrap.classList.toggle("off", currentYear === "db"); drawList(); });
+  wrap.addEventListener("mouseleave", pdfPeekHide);
   document.addEventListener("click", e => { if (!wrap.contains(e.target)) closePdfModal(); });
   document.getElementById("refresh-btn").before(wrap);
   drawList();
