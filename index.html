@@ -2599,27 +2599,29 @@ autoCheckMonthlyRefresh();
   #pdf-btn { display:flex; align-items:center; gap:6px; padding:5px 12px; background:rgba(88,166,255,.12); border:1px solid rgba(88,166,255,.35); border-radius:9px; color:var(--accent); font-family:inherit; font-size:12px; font-weight:500; cursor:pointer; white-space:nowrap; }
   #pdf-btn:hover { background:rgba(88,166,255,.2); }
   #pdf-btn:disabled { opacity:.5; cursor:wait; }
-  #pdf-modal { position:fixed; inset:0; z-index:100000; background:rgba(0,0,0,.5); display:none; align-items:center; justify-content:center; padding:16px; }
-  #pdf-modal.open { display:flex; }
-  .pdf-box { background:var(--bg2); border:1px solid var(--border2); border-radius:16px; width:100%; max-width:540px; max-height:90vh; overflow:auto; padding:20px 22px; color:var(--text); box-shadow:0 20px 60px rgba(0,0,0,.45); }
-  .pdf-box h3 { font-size:16px; margin-bottom:4px; }
+  .pdf-wrap { position:relative; }
+  #pdf-pop { position:absolute; top:100%; right:0; padding-top:8px; z-index:100000; display:none; width:min(440px,92vw); }
+  .pdf-wrap:hover #pdf-pop, .pdf-wrap.open #pdf-pop { display:block; }
+  .pdf-wrap.busy #pdf-pop, .pdf-wrap.off #pdf-pop { display:none !important; }
+  .pdf-box { background:var(--bg2); border:1px solid var(--border2); border-radius:14px; max-height:75vh; overflow:auto; padding:14px 16px; color:var(--text); box-shadow:0 16px 40px rgba(0,0,0,.4); }
+  .pdf-box h3 { font-size:14px; margin-bottom:2px; }
   .pdf-note { font-size:12px; color:var(--text2); margin-bottom:14px; line-height:1.6; }
   .pdf-tools { display:flex; gap:8px; margin-bottom:10px; }
   .pdf-list { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:16px; }
-  .pdf-item { display:flex; align-items:center; gap:8px; padding:8px 10px; border:1px solid var(--border2); border-radius:8px; font-size:13px; cursor:pointer; }
+  .pdf-item { display:flex; align-items:center; gap:8px; padding:6px 9px; border:1px solid var(--border2); border-radius:8px; font-size:13px; cursor:pointer; }
   .pdf-item.on { border-color:var(--accent); background:rgba(88,166,255,.08); }
   .pdf-item input { accent-color:var(--accent); width:15px; height:15px; }
-  .pdf-row { display:flex; align-items:center; gap:14px; font-size:13px; color:var(--text2); margin-bottom:18px; flex-wrap:wrap; }
+  .pdf-row { display:flex; align-items:center; gap:14px; font-size:13px; color:var(--text2); margin-bottom:12px; flex-wrap:wrap; }
   .pdf-row label { display:flex; align-items:center; gap:5px; cursor:pointer; color:var(--text); }
   .pdf-actions { display:flex; justify-content:flex-end; gap:8px; }
   .pdf-actions button { padding:8px 16px; border-radius:8px; font-family:inherit; font-size:13px; cursor:pointer; border:1px solid var(--border2); background:transparent; color:var(--text); }
   .pdf-actions .go { background:var(--accent); border-color:var(--accent); color:#fff; }
   @media (max-width:520px) { .pdf-list { grid-template-columns:1fr; } }
 </style>
-<div id="pdf-modal" onclick="if(event.target===this)closePdfModal()">
+<div id="pdf-pop">
   <div class="pdf-box">
     <h3>匯出 PDF</h3>
-    <div class="pdf-note">勾選要匯出的區塊（可單選或多選）。內容會依照目前選的年度、樓層與時段匯出。</div>
+    <div class="pdf-note">游標移到按鈕上就會出現此清單，勾選要加入的區塊（可單選或多選），依目前的年度、樓層、時段匯出。</div>
     <div class="pdf-tools">
       <button class="filter-chip" onclick="pdfToggleAll(true)">全選</button>
       <button class="filter-chip" onclick="pdfToggleAll(false)">全部取消</button>
@@ -2630,7 +2632,6 @@ autoCheckMonthlyRefresh();
       <label><input type="radio" name="pdf-orient" value="landscape">橫式 A4</label>
     </div>
     <div class="pdf-actions">
-      <button onclick="closePdfModal()">取消</button>
       <button class="go" id="pdf-go" onclick="runPdfExport()">匯出 PDF</button>
     </div>
   </div>
@@ -2638,6 +2639,40 @@ autoCheckMonthlyRefresh();
 
 <script>
 (function () {
+  /* ══════════ 休館日設定（計算可租時段／民眾服務率時會扣除） ══════════
+     週一固定休館已自動排除，不用填。
+     HOLIDAYS：政府 3 天以上連假（依人事總處辦公日曆表），格式 ["起","迄"]
+     TYPHOON ：颱風停班停課休館日，遇到時自行加入，例如 "115": ["7/15","7/16"]
+     其他臨時休館（設備維修等）也可以加在 TYPHOON 裡 */
+  const HOLIDAYS = {
+    "114": [["1/25","2/2"],["2/28","3/2"],["4/3","4/6"],["5/30","6/1"],["9/27","9/29"],["10/4","10/6"],["10/10","10/12"],["10/24","10/26"]],
+    "115": [["2/14","2/22"],["2/27","3/1"],["4/3","4/6"],["5/1","5/3"],["6/19","6/21"],["9/25","9/28"],["10/9","10/11"],["10/24","10/26"],["12/25","12/27"]]
+  };
+  const TYPHOON = {
+    "114": [],
+    "115": []
+  };
+
+  const CLOSED = new Set();
+  const key = (wy, m, d) => `${wy}-${m}-${d}`;
+  Object.entries(HOLIDAYS).forEach(([y, list]) => list.forEach(([a, b]) => {
+    const wy = +y + 1911, [am, ad] = a.split("/").map(Number), [bm, bd] = b.split("/").map(Number);
+    for (let dt = new Date(wy, am - 1, ad); dt <= new Date(wy, bm - 1, bd); dt.setDate(dt.getDate() + 1))
+      CLOSED.add(key(wy, dt.getMonth() + 1, dt.getDate()));
+  }));
+  Object.entries(TYPHOON).forEach(([y, list]) => list.forEach(s => {
+    const [m, d] = s.split("/").map(Number); CLOSED.add(key(+y + 1911, m, d));
+  }));
+
+  /* 每月某星期的「開館天數」：扣除休館日 */
+  weekdayCount = function (wy, mi, di) {
+    const js = [1,2,3,4,5,6,0][di], n = new Date(wy, mi + 1, 0).getDate();
+    let c = 0;
+    for (let d = 1; d <= n; d++)
+      if (new Date(wy, mi, d).getDay() === js && !CLOSED.has(key(wy, mi + 1, d))) c++;
+    return c;
+  };
+
   const FL = () => currentFloor === "all" ? ["1F","2F"] : [currentFloor];
   const cardOf = sel => { const el = document.querySelector(sel); return el ? el.closest(".chart-card") : null; };
   const WD = ["週一","週二","週三","週四","週五","週六","週日"];
@@ -2826,6 +2861,8 @@ autoCheckMonthlyRefresh();
     }));
     document.getElementById("util-table").innerHTML =
       `<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>範圍</th><th>可租時段</th><th>已使用</th><th>未使用</th><th>使用率</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    const note = document.getElementById("util-table").nextElementSibling;
+    if (note) note.textContent = "可租時段＝開館日 × 3 時段。開館日已扣除週一、政府 3 天以上連假及颱風等休館日（休館日若仍有使用則照實計入）；僅統計已到且有場次紀錄的月份。";
   };
 
   /* ══════════ ② 匯出 PDF ══════════ */
@@ -2852,17 +2889,18 @@ autoCheckMonthlyRefresh();
   }
   window.pdfPick = (k, on) => { on ? sel.add(k) : sel.delete(k); drawList(); };
   window.pdfToggleAll = on => { sel.clear(); if (on) SECTIONS.forEach(s => sel.add(s[0])); drawList(); };
+  const wrapEl = () => document.querySelector(".pdf-wrap");
   window.openPdfModal = () => {
     if (currentYear === "db") { showToast("請先切換到年度或全年比較頁面再匯出", "red"); return; }
-    drawList(); document.getElementById("pdf-modal").classList.add("open");
+    drawList(); wrapEl().classList.toggle("open");
   };
-  window.closePdfModal = () => document.getElementById("pdf-modal").classList.remove("open");
+  window.closePdfModal = () => wrapEl()?.classList.remove("open");
 
   window.runPdfExport = async function () {
     if (!sel.size) { showToast("請至少勾選一個區塊", "red"); return; }
     if (!window.html2canvas || !window.jspdf) { showToast("PDF 元件未載入，請確認網路連線後重新整理頁面", "red"); return; }
     const orient = document.querySelector('input[name="pdf-orient"]:checked').value;
-    closePdfModal(); hideYmTip();
+    closePdfModal(); hideYmTip(); wrapEl().classList.add("busy");
     const btn = document.getElementById("pdf-btn"), lbl = document.getElementById("pdf-btn-label");
     btn.disabled = true; lbl.textContent = "匯出中…";
 
@@ -2918,6 +2956,7 @@ autoCheckMonthlyRefresh();
       head.remove();
       if (det) det.open = wasOpen;
       btn.disabled = false; lbl.textContent = "匯出 PDF";
+      wrapEl().classList.remove("busy");
     }
   };
 
@@ -2926,7 +2965,13 @@ autoCheckMonthlyRefresh();
   b.id = "pdf-btn";
   b.onclick = openPdfModal;
   b.innerHTML = `<svg class="ic" viewBox="0 0 24 24" style="margin:0"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 18v-6M9 15l3 3 3-3"/></svg><span id="pdf-btn-label">匯出 PDF</span>`;
-  document.getElementById("refresh-btn").before(b);
+  const wrap = document.createElement("div");
+  wrap.className = "pdf-wrap";
+  wrap.append(b, document.getElementById("pdf-pop"));
+  wrap.addEventListener("mouseenter", () => { wrap.classList.toggle("off", currentYear === "db"); drawList(); });
+  document.addEventListener("click", e => { if (!wrap.contains(e.target)) closePdfModal(); });
+  document.getElementById("refresh-btn").before(wrap);
+  drawList();
 
   renderAll();   // 套用新規則重新繪製
 })();
