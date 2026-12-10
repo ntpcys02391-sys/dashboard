@@ -1147,6 +1147,7 @@ let allSubYears  = new Set();
 let currentFloor  = "all";
 let currentPeriod = "all";
 let charts = {};
+let dataSource = '內建示範資料';
 
 // ── Build / update main tabs ──────────────────────────────
 function buildMainTabs() {
@@ -2928,6 +2929,60 @@ autoCheckMonthlyRefresh();
   document.getElementById("refresh-btn").before(b);
 
   renderAll();   // 套用新規則重新繪製
+})();
+</script>
+
+（貼上步驟 2 的全部內容）
+<!-- ═══ 擴充模組（步驟 2）：民眾服務率只算開館日（扣除休館日）═══
+     休館日來源：Google Sheet 中名稱含「休館」的工作表（A 欄日期） -->
+<script>
+(function () {
+  // 也可以直接寫在這裡，例如 ["2025-07-26", "2025-08-23"]
+  const CLOSED_MANUAL = [];
+  const closed = new Set(CLOSED_MANUAL);
+  try { JSON.parse(localStorage.getItem("closedDays") || "[]").forEach(d => closed.add(d)); } catch (e) {}
+  const dkey = (y, m, d) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  function parseDay(v) {
+    if (v == null || v === "") return null;
+    const s = String(v).trim();
+    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) { const d = new Date(s); return isNaN(d) ? null : dkey(d.getFullYear(), d.getMonth() + 1, d.getDate()); }
+    const m = s.match(/^(\d{2,4})\s*[\/\-.年]\s*(\d{1,2})\s*[\/\-.月]\s*(\d{1,2})/);
+    if (!m) return null;
+    let y = +m[1]; if (y < 1911) y += 1911;            // 民國年自動轉西元
+    return dkey(y, +m[2], +m[3]);
+  }
+  // 同步 Google Sheet 時，順便讀取名稱含「休館」的工作表
+  const _fetchViaJsonp = fetchViaJsonp;
+  fetchViaJsonp = async function (url) {
+    const data = await _fetchViaJsonp(url);
+    const name = Object.keys(data || {}).find(n => n.includes("休館"));
+    if (name) {
+      const list = [];
+      (data[name] || []).forEach(row => { for (const c of [].concat(row)) { const d = parseDay(c); if (d) { list.push(d); break; } } });
+      closed.clear(); CLOSED_MANUAL.forEach(d => closed.add(d)); list.forEach(d => closed.add(d));
+      try { localStorage.setItem("closedDays", JSON.stringify(list)); } catch (e) {}
+    }
+    return data;
+  };
+  // 計算某月某星期的開館天數：照該年實際日曆，再扣掉休館日
+  weekdayCount = function (wy, mi, di) {
+    const js = [1,2,3,4,5,6,0][di], n = new Date(wy, mi + 1, 0).getDate();
+    let c = 0;
+    for (let d = 1; d <= n; d++) if (new Date(wy, mi, d).getDay() === js && !closed.has(dkey(wy, mi + 1, d))) c++;
+    return c;
+  };
+  const _renderUtil = renderUtil;
+  renderUtil = function () {
+    _renderUtil();
+    const note = document.getElementById("util-table")?.closest(".chart-card")?.lastElementChild;
+    if (!note) return;
+    const now = new Date(), today = dkey(now.getFullYear(), now.getMonth() + 1, now.getDate());
+    const yrs = getEffectiveYears().map(y => +y + 1911);
+    const n = [...closed].filter(d => yrs.includes(+d.slice(0, 4)) && d <= today && new Date(d + "T00:00").getDay() !== 1).length;
+    note.textContent = `可租時段＝開館日 × 3 時段。已依各年度實際日曆排除週一，並扣除休館日 ${n} 天（颱風、連續假期、投票日等，來源為「休館日」工作表）；休館日若仍有場次則照實計入。僅統計已到且有場次紀錄的月份。`;
+  };
+
+  renderAll();
 })();
 </script>
   
