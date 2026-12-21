@@ -2591,7 +2591,15 @@ renderDbPage();
 syncFloatPanel();
 
 // 核心初始化完成後，立即啟動排程檢查
-autoCheckMonthlyRefresh();
+// 每次開啟都同步，並預設選到今年
+window.addEventListener("load", async () => {
+  const before = currentYear;
+  await fetchGoogleSheet("自動更新");
+  if (currentYear === before) {   // 同步期間使用者沒切換分頁
+    currentYear = getMainTabYears().slice(-1)[0];
+    renderAll();
+  }
+});
 </script>
 <!-- ═══════════════════════════════════════════════════════════
      擴充模組（步驟 1）：① 樓層篩選完全套用  ② 勾選區塊匯出 PDF  ③ 民眾服務率用詞
