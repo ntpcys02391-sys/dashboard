@@ -1356,14 +1356,14 @@ function renderKPI() {
       });
       const f1pct = (f1+f2) ? Math.round(f1/(f1+f2)*100) : 0;
 
-      return { yr, color, total, avg, hasData, peak, peakMonth, topPeriod, topPct, f1pct };
+      return { yr, colorreturn { yr, color, total, avg, hasData, peak, peakMonth, topPeriod, topPct, f1pct, f1, f2 };, total, avg, hasData, peak, peakMonth, topPeriod, topPct, f1pct };
     });
 
     const metrics = [
       { label:"總使用場次", cls:"blue",   val: d => `${d.total}<span class="kpi-unit">場</span>`, sub: d => `${d.yr}年度合計` },
       { label:"月均場次",   cls:"green",  val: d => `${d.avg}<span class="kpi-unit">場</span>`,   sub: d => `${d.hasData} 個月有場次` },
       { label:"最高峰月",   cls:"amber",  val: d => `<span style="font-size:22px">${d.peakMonth}</span>`, sub: d => `${d.peak} 場次` },
-      { label:"1F 佔比",   cls:"purple", val: d => `${d.f1pct}<span class="kpi-unit">%</span>`,  sub: d => `1F 場次佔比` },
+      { label:"1F / 2F 場次", cls:"purple", val: d => `<span style="font-size:20px">${d.f1} / ${d.f2}</span>`, sub: d => `1F 佔比 ${d.f1pct}%` },
       { label:"最熱時段",   cls:"coral",  val: d => `<span style="font-size:24px">${d.topPeriod} 段</span>`, sub: d => `佔 ${d.topPct}%` },
     ];
 
