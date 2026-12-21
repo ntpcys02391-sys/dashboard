@@ -1356,14 +1356,14 @@ function renderKPI() {
       });
       const f1pct = (f1+f2) ? Math.round(f1/(f1+f2)*100) : 0;
 
-      return { yr, colorreturn { yr, color, total, avg, hasData, peak, peakMonth, topPeriod, topPct, f1pct, f1, f2 };, total, avg, hasData, peak, peakMonth, topPeriod, topPct, f1pct };
+      return { yr, color, total, avg, hasData, peak, peakMonth, topPeriod, topPct, f1pct };
     });
 
     const metrics = [
       { label:"總使用場次", cls:"blue",   val: d => `${d.total}<span class="kpi-unit">場</span>`, sub: d => `${d.yr}年度合計` },
       { label:"月均場次",   cls:"green",  val: d => `${d.avg}<span class="kpi-unit">場</span>`,   sub: d => `${d.hasData} 個月有場次` },
       { label:"最高峰月",   cls:"amber",  val: d => `<span style="font-size:22px">${d.peakMonth}</span>`, sub: d => `${d.peak} 場次` },
-      { label:"1F / 2F 場次", cls:"purple", val: d => `<span style="font-size:20px">${d.f1} / ${d.f2}</span>`, sub: d => `1F 佔比 ${d.f1pct}%` },
+      { label:"1F 佔比",   cls:"purple", val: d => `${d.f1pct}<span class="kpi-unit">%</span>`,  sub: d => `1F 場次佔比` },
       { label:"最熱時段",   cls:"coral",  val: d => `<span style="font-size:24px">${d.topPeriod} 段</span>`, sub: d => `佔 ${d.topPct}%` },
     ];
 
@@ -2591,16 +2591,7 @@ renderDbPage();
 syncFloatPanel();
 
 // 核心初始化完成後，立即啟動排程檢查
-js
-// 每次開啟都同步，並預設選到今年
-window.addEventListener("load", async () => {
-  const before = currentYear;
-  await fetchGoogleSheet("自動更新");
-  if (currentYear === before) {   // 同步期間使用者沒切換分頁
-    currentYear = getMainTabYears().slice(-1)[0];
-    renderAll();
-  }
-});
+autoCheckMonthlyRefresh();
 </script>
 <!-- ═══════════════════════════════════════════════════════════
      擴充模組（步驟 1）：① 樓層篩選完全套用  ② 勾選區塊匯出 PDF  ③ 民眾服務率用詞
